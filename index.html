@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Seeds in the Building Forest — Shape Prototype</title>
+<style>
+  /* KR font */
+  @font-face {
+    font-family: 'NeoDonggeunmo';
+    src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_2001@1.3/NeoDunggeunmo.woff') format('woff');
+    font-weight: normal; font-display: swap;
+  }
+  html,body{height:100%;margin:0;background:#0e0f11;color:#e9f5ea}
+  body{font-family:'NeoDonggeunmo', ui-monospace, Menlo, Consolas, monospace;font-size:220%}
+
+  header{
+    position: relative;
+    padding: 24px 0 36px;
+    border-bottom: none;
+    background:linear-gradient(180deg, rgba(20,40,20,.45), rgba(10,20,10,.25));
+    text-align:center;
+  }
+  #title{
+    display:inline-block;
+    padding:8px 14px;border-radius:10px;
+    font-weight:700;font-size:1.2em;
+    line-height:1.15;
+    text-shadow:
+      0 0 6px rgba(120,255,160,.7),
+      0 0 12px rgba(120,255,160,.6),
+      0 0 18px rgba(50,200,120,.6),
+      0 0 28px rgba(50,200,120,.5);
+    animation: neonPulse 2.8s ease-in-out infinite;
+  }
+  @keyframes neonPulse{
+    0%,100%{ text-shadow:
+      0 0 6px rgba(120,255,160,.65),
+      0 0 12px rgba(120,255,160,.55),
+      0 0 18px rgba(50,200,120,.55),
+      0 0 28px rgba(50,200,120,.45); }
+    50%{ text-shadow:
+      0 0 10px rgba(120,255,200,.9),
+      0 0 20px rgba(120,255,200,.8),
+      0 0 30px rgba(60,220,160,.8),
+      0 0 46px rgba(60,220,160,.7); }
+  }
+
+  main{padding: 28px 0 40px;}
+  .stage{position:relative;width:960px;margin:0 auto}
+  canvas{display:block;margin:0 auto;image-rendering:pixelated}
+
+  #msgBox{
+    position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);
+    min-width:320px;max-width:70vw;color:#e9f5ea;text-align:center;
+    border:2px dashed rgba(180,220,180,.7);background:rgba(15,30,15,.35);
+    padding:10px 12px;border-radius:8px;backdrop-filter:blur(2px);
+    opacity:0;transition:opacity .35s;pointer-events:none;
+    font-size:.5333em;
+  }
+  #legend{
+    position:absolute;right:16px;bottom:16px;background:rgba(0,0,0,.35);
+    color:#ddd;padding:8px 10px;border-radius:8px;border:1px solid #333;
+    font-size:12px;
+  }
+
+  /* === 시작 오버레이 === */
+  #startOverlay{
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(180deg, rgba(10,20,12,.55), rgba(6,10,8,.55));
+    z-index: 9999;
+    transition: opacity .35s ease;
+  }
+  #startOverlay.hidden{ opacity: 0; pointer-events: none; }
+  #startOverlay img{
+    width: 220px;         /* ✅ 더 작게 */
+    max-width: 40vw;      /* ✅ 화면 작은 경우 대비 */
+    height: auto;
+    image-rendering: pixelated;
+    border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.45);
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div id="title">Seeds in the<br>Building Forest</div>
+  </header>
+
+  <main>
+    <div class="stage">
+      <canvas id="game" width="960" height="540" aria-label="game"></canvas>
+      <div id="msgBox" aria-live="polite">도시에 생명 신호 없음.</div>
+      <div id="legend">← → 이동 · Space/↑ 점프(이중 점프)</div>
+    </div>
+  </main>
+
+  <!-- 시작 오버레이 (안내 문장 제거) -->
+  <div id="startOverlay" aria-modal="true" role="dialog">
+    <img src="시작.gif" alt="시작">
+  </div>
+
+<script>
+(function(){
+  const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+  const W=cv.width, H=cv.height;
+
+  /* ===== Start / Pause gating ===== */
+  const overlay = document.getElementById('startOverlay');
+  let started = false;          // ✅ 시작 전까지 업데이트 완전 정지
+  function startGame(){
+    if (started) return;
+    started = true;
+    overlay.classList.add('hidden');
+    last = performance.now();   // ✅ 타이머 초기화(시작 순간부터 카운트다운)
+    spawnInitial();             // ✅ 오브젝트 스폰도 시작 시점에
+    say("신호 없음. 생명 지수 1%.",900);
+  }
+  overlay.addEventListener('click', startGame);
+  window.addEventListener('keydown', (e)=>{
+    const k = e.key.toLowerCase();
+    if([' ','enter','arrowup','arrowleft','arrowright','w','a','d'].includes(k)) startGame();
+  });
+
+  /* ===== UI ===== */
+  const msgBox = document.getElementById('msgBox');
+  function say(t, hold=1200, sticky=false){
+    msgBox.textContent = t; msgBox.style.opacity = 1;
+    clearTimeout(say._t);
+    if(!sticky) say._t = setTimeout(()=> msgBox.style.opacity = 0, hold);
+  }
+
+  /* ===== Assets ===== */
+  const bgImg=new Image(), charImg=new Image(), cloudImg=new Image(), warnImg=new Image();
+  bgImg.src='background.jpg'; charImg.src='캐릭터.gif'; cloudImg.src='구름2.gif'; warnImg.src='경고.gif';
+  let bgReady=false,charReady=false,cloudReady=false,warnReady=false;
+  bgImg.onload=()=>bgReady=true; charImg.onload=()=>charReady=true;
+  cloudImg.onload=()=>cloudReady=true; warnImg.onload=()=>warnReady=true;
+
+  /* ===== Game constants ===== */
+  const DURATION=50, FRAME_BORDER=10, GROUND_Y=H-70, SCROLL_WORLD=90;
+  const GRAVITY=1200, JUMP_V=-460, SPEED_X=240, TERM_V=820;
+  const MAX_TREES_FOR_100=60;
+
+  /* ===== State ===== */
+  let timeLeft=DURATION, lives=5, running=true, gameOverShown=false;
+  let last=0, scrollX=0, elapsed=0;
+  const keys=new Set(); let warnTime=0;
+
+  const SEED_PICK_RADIUS=20;
+  const player={x:W*0.25,y:GROUND_Y-20,r:36,hitR:26,hitOy:-4,vx:0,vy:0,grounded:true,jumps:0,maxJumps:2,inv:0,face:1};
+
+  const buildingsBack=[],buildingsFront=[],seeds=[],spikes=[],clouds=[],trees=[];
+  let greenRatio=0,lastMilestone=-1;
+
+  const rand=(a,b)=>a+Math.random()*(b-a);
+  const pGame=()=>Math.max(0,Math.min(1,elapsed/DURATION));
+  const easeOutCubic=t=>1-Math.pow(1-t,3);
+
+  /* 입력: 시작 전에는 점프/이동 차단 */
+  addEventListener('keydown',e=>{
+    if(!started) return;  // ✅ 시작 전 입력 무시
+    const k=e.key.toLowerCase(); keys.add(k);
+    if((k===' '||k==='arrowup'||k==='w')&&running){
+      if(player.grounded||player.jumps<player.maxJumps){
+        const boost=player.grounded?1:0.92;
+        player.vy=JUMP_V*boost; player.grounded=false; player.jumps++;
+      }
+      e.preventDefault();
+    }
+  });
+  addEventListener('keyup',e=>{ if(started) keys.delete(e.key.toLowerCase()); });
+
+  function seedY(){
+    const p=pGame();
+    const maxAir=220;
+    const yTop=Math.max(GROUND_Y-maxAir,GROUND_Y-(60+260*p));
+    return rand(yTop, GROUND_Y-18);
+  }
+  function spikeY(){const p=pGame();return rand(GROUND_Y-(20+240*p),GROUND_Y-10);}
+
+  const milestones=[
+    {t:0.10,m:"첫 호흡이 감지됩니다."},
+    {t:0.20,m:"도시가 숨을 쉽니다."},
+    {t:0.40,m:"균형이 흔들립니다."},
+    {t:0.60,m:"과성장 경보: 오버그로스."}
+  ];
+  function checkMilestone(r){
+    for(let i=milestones.length-1;i>=0;i--){
+      if(r>=milestones[i].t&&lastMilestone<i){lastMilestone=i;say(milestones[i].m,1100);break;}
+    }
+  }
+
+  let cloudTimer=0,cloudInterval=2.0,lastCloudWorldX=0;
+  const MIN_CLOUD_GAP=200,MAX_CLOUDS=12;
+  function resetCloudInterval(){cloudInterval=1.6+Math.random()*1.2;}
+  function spawnCloud(){
+    const scaleBase=0.6+Math.random()*0.6,scale=scaleBase*0.25;
+    const baseW=(cloudReady?(cloudImg.naturalWidth||64):64);
+    const baseH=(cloudReady?(cloudImg.naturalHeight||48):48);
+    const w=baseW*scale,h=baseH*scale;
+    const worldX=(W-scrollX)+rand(80,220);
+    if(clouds.length&&(worldX-lastCloudWorldX)<MIN_CLOUD_GAP)return;
+    lastCloudWorldX=worldX;
+    const y=50+Math.random()*(GROUND_Y-220);
+    clouds.push({x:worldX,y,w,h});
+    if(clouds.length>MAX_CLOUDS)clouds.shift();
+  }
+
+  const TRUNK_COLS=['#6f5a3a','#7a6044','#5e4c33','#866a49'];
+  const LEAF_MAIN=['#7cc36b','#77bf8a','#8ece63','#a6d672','#9bd15b'];
+  const LEAF_SUB=['#a3da8d','#b8e6a1','#9fdc90','#c6ecb1','#b5e3a4'];
+
+  const TREE_GROW_TIME=0.28;
+  function addTree(worldX){
+    const baseH=28+Math.random()*26,h=baseH*2,crown=Math.random()<0.5?2:3;
+    const colors={trunk:TRUNK_COLS[(Math.random()*TRUNK_COLS.length)|0],
+      leaf1:LEAF_MAIN[(Math.random()*LEAF_MAIN.length)|0],
+      leaf2:LEAF_SUB[(Math.random()*LEAF_SUB.length)|0]};
+    trees.push({x:worldX,h,crown,grow:0,colors});
+  }
+  function updateTrees(dt){for(const t of trees){if(t.grow<1)t.grow=Math.min(1,t.grow+dt/TREE_GROW_TIME);}}
+
+  /* 초기 스폰은 시작 시점에 실행 */
+  function spawnInitial(){
+    for(let i=0;i<18;i++){buildingsBack.push({x:i*120+rand(0,40),w:80,h:rand(120,300)});}
+    for(let i=0;i<18;i++){buildingsFront.push({x:i*140+rand(0,60),w:90,h:rand(160,340)});}
+    lastCloudWorldX=-1e9;for(let i=0;i<9;i++){spawnCloud();resetCloudInterval();cloudTimer=0;}
+    const safeX=player.x-scrollX,safeMin=safeX-140,safeMax=safeX+140;
+    for(let i=0;i<12;i++){let x=rand(160,1400);if(x>safeMin&&x<safeMax)x=safeMax+rand(40,160);seeds.push({x,y:seedY()});}
+    for(let i=0;i<5;i++){let x=rand(260,1500);if(x>safeMin&&x<safeMax)x=safeMax+rand(60,200);
+      spikes.push({x,y:i<2?GROUND_Y-10:spikeY(),w:24,h:20});}
+  }
+
+  function drawTrees(){
+    trees.forEach(t=>{
+      const x=t.x+scrollX,g=easeOutCubic(t.grow),trunkW=12,crownR1=32,crownR2=24;
+      const trunkH=t.h*g;
+      ctx.fillStyle=t.colors.trunk;ctx.fillRect(x-trunkW/2,GROUND_Y-trunkH,trunkW,trunkH);
+      const leafPhase=Math.max(0,(t.grow-0.25)/0.75),lf=easeOutCubic(leafPhase);
+      ctx.save();ctx.globalAlpha=0.6+0.4*lf;
+      ctx.fillStyle=t.colors.leaf1;ctx.beginPath();ctx.arc(x,GROUND_Y-t.h,crownR1*lf,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=t.colors.leaf2;ctx.beginPath();ctx.arc(x+18,GROUND_Y-t.h+10,crownR2*lf,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.arc(x-20,GROUND_Y-t.h+12,(crownR2*0.9)*lf,0,Math.PI*2);ctx.fill();
+      if(t.crown===3){ctx.beginPath();ctx.arc(x+6,GROUND_Y-t.h-16,(crownR2*0.8)*lf,0,Math.PI*2);ctx.fill();}
+      ctx.restore();
+    });
+  }
+
+  function drawHeart(cx,cy,size){const s=size;ctx.beginPath();ctx.moveTo(cx,cy+s*0.3);
+    ctx.bezierCurveTo(cx-s,cy-s*0.3,cx-s*0.2,cy-s*0.95,cx,cy-s*0.55);
+    ctx.bezierCurveTo(cx+s*0.2,cy-s*0.95,cx+s,cy-s*0.3,cx,cy+s*0.3);
+    ctx.closePath();ctx.fill();}
+
+  function drawBackground(){
+    ctx.imageSmoothingEnabled=false;
+    if(bgReady){const tileW=bgImg.width;const off=Math.floor((scrollX*0.5)%tileW);
+      for(let x=-tileW;x<W+tileW;x+=tileW){ctx.drawImage(bgImg,x+off,0,tileW,H);}
+      const brighten=0.35*greenRatio;if(brighten>0){ctx.fillStyle=`rgba(255,255,255,${brighten})`;ctx.fillRect(0,0,W,H);}
+    }else{const base=18+Math.floor(40*greenRatio);ctx.fillStyle=`hsl(210,12%,${base}%)`;ctx.fillRect(0,0,W,H);}
+    for(const c of clouds){const x=c.x+scrollX*0.5;if(x+c.w<-120)c._off=true;
+      if(cloudReady)ctx.drawImage(cloudImg,x,c.y,c.w,c.h);}
+    for(let i=clouds.length-1;i>=0;i--)if(clouds[i]._off)clouds.splice(i,1);
+    buildingsBack.forEach(b=>{const x=b.x+scrollX*0.6;ctx.fillStyle='#3a3d44';ctx.fillRect(x,H-40-b.h,b.w,b.h);});
+    buildingsFront.forEach(b=>{const x=b.x+scrollX*0.8;ctx.fillStyle='#2f3238';ctx.fillRect(x,H-40-b.h,b.w,b.h);});
+    ctx.fillStyle='#1a1b1d';ctx.fillRect(0,GROUND_Y,W,70);
+  }
+
+  function drawSeeds(){ctx.fillStyle='#c58f62';for(const s of seeds){ctx.beginPath();ctx.arc(s.x+scrollX,s.y,6,0,Math.PI*2);ctx.fill();}}
+  function drawSpikes(){ctx.fillStyle='#b9bcc3';for(const sp of spikes){const x=sp.x+scrollX,y=sp.y;
+    for(let i=0;i<2;i++){ctx.beginPath();ctx.moveTo(x+i*12,y+10);ctx.lineTo(x+i*12+12,y+10);ctx.lineTo(x+i*12+6,y-10);ctx.closePath();ctx.fill();}}}
+  function drawPlayer(){const p=player;
+    if(charReady){const w=(charImg.naturalWidth||24)/4,h=(charImg.naturalHeight||24)/4,dx=p.x-w/2,dy=p.y-h+p.r;
+      ctx.save();if(p.face<0){ctx.translate(dx+w,0);ctx.scale(-1,1);ctx.drawImage(charImg,0,dy,w,h);}
+      else ctx.drawImage(charImg,dx,dy,w,h);ctx.restore();}
+    else{ctx.fillStyle=p.inv>0?'rgba(255,180,180,.9)':'#f0f0f0';ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();}}
+
+  function drawHUD(){
+    const FRAME_BORDER=10;
+    ctx.strokeStyle='rgba(200,220,200,.35)';ctx.lineWidth=FRAME_BORDER;
+    ctx.strokeRect(FRAME_BORDER/2,FRAME_BORDER/2,W-FRAME_BORDER,H-FRAME_BORDER);
+    ctx.fillStyle='#e7e7e7';ctx.font='14.6667px NeoDonggeunmo, monospace';
+    const timerX=FRAME_BORDER+12,timerY=FRAME_BORDER+30;
+    ctx.fillText(Math.ceil(timeLeft)+'s', timerX, timerY);
+    const heartSize=13,hx0=timerX+78,hy=FRAME_BORDER+26;
+    for(let i=0;i<lives;i++){ctx.fillStyle='#ff5a5a';drawHeart(hx0+i*28,hy,heartSize);}
+    const cxHUD=W-FRAME_BORDER-70,cy=FRAME_BORDER+40,R=32;
+    ctx.beginPath();ctx.arc(cxHUD,cy,R,0,Math.PI*2);
+    ctx.strokeStyle='rgba(220,220,220,.25)';ctx.lineWidth=6;ctx.stroke();
+    ctx.beginPath();ctx.arc(cxHUD,cy,R,-Math.PI/2,-Math.PI/2+Math.PI*2*greenRatio);
+    ctx.strokeStyle='rgba(140,220,140,.95)';ctx.lineWidth=6;ctx.stroke();
+    ctx.fillStyle='#e7e7e7';ctx.font='12px NeoDonggeunmo, monospace';
+    const t=Math.round(greenRatio*100)+'%';const tw=ctx.measureText(t).width;
+    ctx.fillText(t,cxHUD-tw/2,cy+6);
+  }
+
+  function circleRectHit(cx,cy,cr,rx,ry,rw,rh){
+    const nx=Math.max(rx,Math.min(cx,rx+rw));
+    const ny=Math.max(ry,Math.min(cy,ry+rh));
+    const dx=cx-nx,dy=cy-ny;
+    return (dx*dx+dy*dy)<=cr*cr;
+  }
+  function playerHitCenter(){ return { cx: player.x, cy: player.y + player.hitOy, cr: player.hitR }; }
+
+  function spawnContinuously(dt){
+    if(buildingsBack.length && buildingsBack[0].x + scrollX*0.6 < -200){
+      buildingsBack.shift();
+      const lx=buildingsBack[buildingsBack.length-1].x;
+      buildingsBack.push({x:lx + 120 + rand(0,40), w:80, h:rand(120,300)});
+    }
+    if(buildingsFront.length && buildingsFront[0].x + scrollX*0.8 < -200){
+      buildingsFront.shift();
+      const lx=buildingsFront[buildingsFront.length-1].x;
+      buildingsFront.push({x:lx + 140 + rand(0,60), w:90, h:rand(160,340)});
+    }
+
+    cloudTimer += dt;
+    if (cloudTimer >= cloudInterval && clouds.length < MAX_CLOUDS){
+      spawnCloud(); resetCloudInterval(); cloudTimer = 0;
+    }
+
+    const p=pGame();
+    const seedRate  = Math.max(0.016, Math.min(0.024, 0.016+0.010*p));
+    const spikeRate = Math.max(0.004, Math.min(0.009, 0.004+0.005*p));
+    if(Math.random()<seedRate)  seeds.push({x: W+rand(80,260) - scrollX, y: seedY()});
+    if(Math.random()<spikeRate) spikes.push({x: W+rand(120,300) - scrollX, y: spikeY(), w:24, h:20});
+  }
+
+  function update(dt){
+    if(!running) return;
+    if(!started){            // ✅ 시작 전에는 물리/타이머/스폰 정지
+      return;
+    }
+
+    timeLeft=Math.max(0,timeLeft-dt); elapsed+=dt;
+    scrollX -= SCROLL_WORLD*dt;
+
+    spawnContinuously(dt);
+
+    // 입력
+    player.vx=0;
+    if(keys.has('arrowleft')||keys.has('a')){ player.vx=-SPEED_X; player.face=-1; }
+    if(keys.has('arrowright')||keys.has('d')){ player.vx= SPEED_X; player.face= 1; }
+
+    // 물리
+    player.vy+=GRAVITY*dt; if(player.vy>TERM_V) player.vy=TERM_V;
+    player.x+=player.vx*dt; player.y+=player.vy*dt;
+
+    // 바닥
+    if(player.y + player.r >= GROUND_Y){
+      player.y = GROUND_Y - player.r;
+      if(!player.grounded) player.jumps=0;
+      player.vy=0; player.grounded=true;
+    } else player.grounded=false;
+
+    player.x = Math.max(30, Math.min(W-30, player.x));
+
+    // 씨앗 획득
+    for(let i=seeds.length-1;i>=0;i--){
+      const s=seeds[i];
+      if(Math.hypot((s.x+scrollX)-player.x, s.y-player.y) < (player.r + SEED_PICK_RADIUS)){
+        seeds.splice(i,1);
+        addTree(s.x);
+        const prev=greenRatio;
+        greenRatio=Math.min(1, trees.length/MAX_TREES_FOR_100);
+        if(greenRatio>prev) checkMilestone(greenRatio);
+      }
+    }
+
+    // 스파이크
+    if(player.inv>0) player.inv-=dt;
+    const hit = playerHitCenter();
+    for(const sp of spikes){
+      if(circleRectHit(hit.cx, hit.cy, hit.cr, sp.x+scrollX, sp.y-10, sp.w, sp.h+10) && player.inv<=0){
+        player.inv=0.9; warnTime=Math.max(warnTime,0.9); lives=Math.max(0,lives-1);
+        say("충돌: 피해 발생.",700);
+        if(lives===0){ running=false; showGameOver(); }
+      }
+    }
+
+    updateTrees(dt);
+
+    if(timeLeft<=0 && running){
+      running=false; showGameOver();
+    }
+  }
+
+  function showGameOver(){
+    if(gameOverShown) return;
+    gameOverShown = true;
+    say("Game Over", 2400, true);
+  }
+
+  function draw(){
+    drawBackground();
+    drawTrees();
+    drawSeeds();
+    drawSpikes();
+    drawPlayer();
+    if(warnTime>0 && warnImg && warnImg.complete){
+      const p=player;
+      const w=(warnImg.naturalWidth||24)*0.5, h=(warnImg.naturalHeight||24)*0.5;
+      let x=p.x + p.r + 8, y=p.y - p.r - h - 18;
+      x=Math.min(x, W - w - 6); y=Math.max(y, 6);
+      const a=0.75 + 0.25*Math.sin((1-warnTime)*20);
+      ctx.save(); ctx.globalAlpha=a; ctx.drawImage(warnImg,x,y,w,h); ctx.restore();
+    }
+    drawHUD();
+  }
+
+  function loop(ts){
+    if(!last) last=ts;
+    const dt=Math.min(0.05,(ts-last)/1000); last=ts;
+    update(dt); draw(); requestAnimationFrame(loop);
+  }
+
+  // 루프는 항상 돌지만, started=false 상태에선 업데이트가 멈춰 있음
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
